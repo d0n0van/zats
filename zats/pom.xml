@@ -49,7 +49,7 @@
 		<module>../zats-mimic-ext</module>
 		<module>../zats-example</module>
 	</modules>
-	<version>10.0.0-SNAPSHOT</version>
+	<version>10.0.1-SNAPSHOT</version>
 	<dependencies>
 		<dependency>
 			<groupId>org.zkoss.zats</groupId>
@@ -70,7 +70,7 @@
 			<plugin>
 				<groupId>org.apache.maven.plugins</groupId>
 				<artifactId>maven-javadoc-plugin</artifactId>
-				<version>3.6.3</version>
+				<version>3.7.0</version>
 				<executions>
 					<execution>
 						<id>aggregate-javadoc</id>
@@ -88,7 +88,7 @@
 			<plugin>
 				<groupId>org.apache.maven.plugins</groupId>
 				<artifactId>maven-dependency-plugin</artifactId>
-				<version>2.4</version>
+				<version>3.6.1</version>
 				<executions>
 					<execution>
 						<id>copy-dependencies-zats</id>
@@ -120,7 +120,7 @@
 			</plugin>
 			<plugin>
 				<artifactId>maven-assembly-plugin</artifactId>
-				<version>2.2</version>
+				<version>3.6.0</version>
 				<executions>
 					<execution>
 						<id>release</id>

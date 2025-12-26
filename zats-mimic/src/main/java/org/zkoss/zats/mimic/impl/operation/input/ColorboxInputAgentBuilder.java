@@ -56,13 +56,17 @@ public class ColorboxInputAgentBuilder implements OperationAgentBuilder<Componen
 		public void type(String value) {
 			final String COLOR_PATTERN = "^#([a-fA-F0-9]{6})";
 			//check input format first
-			if (value.matches(COLOR_PATTERN)){
-				String cmd = Events.ON_CHANGE;
-				Map<String, Object> data = new HashMap<String, Object>();
-				data.put("color",value); // parse value and put into data collection
-				String desktopId = target.getDesktop().getId();
-				((ClientCtrl) target.getClient()).postUpdate(desktopId, target.getUuid(), cmd, data, false);
-				((ClientCtrl) getClient()).flush(desktopId);
+			// Allow empty string (for initialization) or valid color format
+			if (value == null || value.isEmpty() || value.matches(COLOR_PATTERN)){
+				if (value != null && !value.isEmpty()) {
+					String cmd = Events.ON_CHANGE;
+					Map<String, Object> data = new HashMap<String, Object>();
+					data.put("color",value); // parse value and put into data collection
+					String desktopId = target.getDesktop().getId();
+					((ClientCtrl) target.getClient()).postUpdate(desktopId, target.getUuid(), cmd, data, false);
+					((ClientCtrl) getClient()).flush(desktopId);
+				}
+				// Empty value is allowed (no-op)
 			}else{
 				throw new AgentException("value \"" + value
 						+ "\"is invalid for the component: "

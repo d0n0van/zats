@@ -60,7 +60,8 @@ public abstract class AbstractUploadAgentBuilder implements OperationAgentBuilde
 		public FileItem(String fileName, InputStream file, String contentType) {
 			this.fileName = fileName;
 			this.inputStream = file;
-			this.contentType = contentType;
+			// Default to application/octet-stream if contentType is null
+			this.contentType = contentType != null ? contentType : "application/octet-stream";
 		}
 
 		public String getFileName() {
@@ -86,20 +87,20 @@ public abstract class AbstractUploadAgentBuilder implements OperationAgentBuilde
 			super(target);
 		}
 
-		public void upload(File file, String contentType) {
-			if (file == null)
-				throw new NullPointerException("file can't be null.");
+	public void upload(File file, String contentType) {
+		if (file == null)
+			throw new NullPointerException("file can't be null.");
 
-			InputStream is = null;
-			try {
-				is = new BufferedInputStream(new FileInputStream(file));
-				upload(file.getName(), is, contentType);
-			} catch (IOException e) {
-				throw new AgentException(e.getMessage(), e);
-			} finally {
-				Util.close(is);
-			}
+		InputStream is = null;
+		try {
+			is = new BufferedInputStream(new FileInputStream(file));
+			upload(file.getName(), is, contentType);
+			// Note: Don't close the stream here - it will be closed by FormDataUtility.addFilePart()
+			// after the data is sent in finish()
+		} catch (IOException e) {
+			throw new AgentException(e.getMessage(), e);
 		}
+	}
 
 		protected abstract String getUploadFlag();
 

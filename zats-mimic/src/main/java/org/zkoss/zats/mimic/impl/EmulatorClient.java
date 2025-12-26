@@ -201,8 +201,16 @@ public class EmulatorClient implements Client, ClientCtrl {
 	}
 
 	public void destroy(DesktopAgent desktopAgent) {
-		postUpdate(desktopAgent.getId(), null, "rmDesktop", null, true);
-		flush(desktopAgent.getId());
+		try {
+			postUpdate(desktopAgent.getId(), null, "rmDesktop", null, true);
+			flush(desktopAgent.getId());
+		} catch (Exception e) {
+			// During cleanup, errors can occur if the server is shutting down or the desktop is already destroyed
+			// Log the error but don't throw to allow cleanup to complete
+			if (logger.isLoggable(Level.WARNING)) {
+				logger.log(Level.WARNING, "Error during desktop cleanup (this may be expected during shutdown): " + e.getMessage(), e);
+			}
+		}
 	}
 
 	public void postUpdate(String desktopId, String targetUUID, String command, Map<String, Object> data,
@@ -357,7 +365,18 @@ public class EmulatorClient implements Client, ClientCtrl {
 					throw (Throwable) l.get(0);
 				}
 
-				String raw = getReplyString(c.getInputStream(), parseCharset(c));
+				// Get input stream before any other operations to avoid stream closure issues
+				InputStream responseStream = null;
+				try {
+					responseStream = c.getInputStream();
+				} catch (IOException e) {
+					// If input stream is not available, try error stream
+					responseStream = c.getErrorStream();
+				}
+				if (responseStream == null) {
+					throw new ZatsException("Unable to get response stream from connection");
+				}
+				String raw = getReplyString(responseStream, parseCharset(c));
 
 				// ZATS-25: filter non-JSON part (i.e. real JS code)
 				raw = AuUtility.filterNonJSON(raw);
@@ -405,7 +424,17 @@ public class EmulatorClient implements Client, ClientCtrl {
 
 	public HttpURLConnection getConnection(String path, String method) {
 		try {
-			URL url = new URL(emulator.getAddress() + path);
+			// Normalize path - ensure it starts with / to avoid URL parsing issues
+			String normalizedPath = path.startsWith("/") ? path : "/" + path;
+			// Construct URL - getAddress() already includes context path
+			// In ZK 10.2.1, download paths may include desktop/session prefixes (e.g., /22/zkau/...)
+			// These should be used as-is since they're part of the ZK internal path structure
+			String baseAddress = emulator.getAddress();
+			// Ensure baseAddress doesn't end with / and path starts with / to avoid double slashes
+			if (baseAddress.endsWith("/") && normalizedPath.startsWith("/")) {
+				baseAddress = baseAddress.substring(0, baseAddress.length() - 1);
+			}
+			URL url = new URL(baseAddress + normalizedPath);
 			HttpURLConnection huc = (HttpURLConnection) url.openConnection();
 			huc.setRequestMethod(method);
 			huc.setUseCaches(false);
@@ -428,6 +457,7 @@ public class EmulatorClient implements Client, ClientCtrl {
 		HttpURLConnection c = getConnection(path, "GET");
 		c.setDoOutput(false);
 		c.setDoInput(true);
+		c.connect(); // Ensure connection is established before getting input stream
 		return c.getInputStream();
 	}
 

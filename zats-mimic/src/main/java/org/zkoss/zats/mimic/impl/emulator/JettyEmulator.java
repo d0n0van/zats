@@ -12,19 +12,21 @@ Copyright (C) 2011 Potix Corporation. All Rights Reserved.
 package org.zkoss.zats.mimic.impl.emulator;
 
 import org.eclipse.jetty.server.Connector;
-import org.eclipse.jetty.server.NetworkConnector;
+import org.eclipse.jetty.server.ServerConnector;
 import org.eclipse.jetty.server.Request;
 import org.eclipse.jetty.server.Server;
-import org.eclipse.jetty.server.handler.HandlerCollection;
+import org.eclipse.jetty.server.Handler;
 import org.eclipse.jetty.util.component.LifeCycle;
 import org.eclipse.jetty.util.component.LifeCycle.Listener;
 import org.eclipse.jetty.util.resource.Resource;
-import org.eclipse.jetty.util.resource.ResourceCollection;
-import org.eclipse.jetty.webapp.WebAppContext;
-import org.eclipse.jetty.websocket.jakarta.server.config.JakartaWebSocketServletContainerInitializer;
+import org.eclipse.jetty.util.resource.ResourceFactory;
+import org.eclipse.jetty.ee10.webapp.WebAppContext;
+import org.eclipse.jetty.ee10.websocket.jakarta.server.config.JakartaWebSocketServletContainerInitializer;
 
 import jakarta.servlet.ServletContext;
 import jakarta.servlet.ServletException;
+import jakarta.servlet.ServletRequestEvent;
+import jakarta.servlet.ServletRequestListener;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.servlet.http.HttpSession;
@@ -34,8 +36,11 @@ import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 import java.net.InetSocketAddress;
+import java.net.URI;
 import java.text.MessageFormat;
+import java.time.Instant;
 import java.util.*;
+import java.util.Arrays;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.locks.ReentrantLock;
@@ -85,27 +90,44 @@ public class JettyEmulator implements Emulator {
 		try {
 			// create server
 			server = new Server(new InetSocketAddress(getHost(), 0));
-			final WebAppContext contextHandler = new WebAppContext() {
-				@Override
-				public void doHandle(String target, Request baseRequest, HttpServletRequest request, HttpServletResponse response) throws IOException, ServletException {
-					try {
-						lock.lock();
-						super.doHandle(target, baseRequest, request, response);
-						handleAfter(request);
-					} finally {
-						lock.unlock();
-					}
-				}
-			};
-			ResourceCollection resourceCollection = new ResourceCollection(contentRoots);
-
-			contextHandler.setBaseResource(resourceCollection);
+			final WebAppContext contextHandler = new WebAppContext();
+			// Combine multiple resources - create a custom combined resource
+			Resource baseResource;
+			if (contentRoots.length == 1) {
+				baseResource = contentRoots[0];
+			} else {
+				// Create a combined resource that tries each resource in order
+				baseResource = new CombinedResourceImpl(Arrays.asList(contentRoots));
+			}
+			if (baseResource == null) {
+				throw new EmulatorException("No content root provided");
+			}
+			contextHandler.setBaseResource(baseResource);
 			if (descriptor != null) {
 				contextHandler.setDescriptor(descriptor);
 			}
 			contextHandler.setContextPath(this.contextPath);
 
 			contextHandler.setParentLoaderPriority(true);
+			
+			// Add request listener to capture request attributes after handling
+			contextHandler.addEventListener(new ServletRequestListener() {
+				@Override
+				public void requestDestroyed(ServletRequestEvent sre) {
+					try {
+						lock.lock();
+						HttpServletRequest request = (HttpServletRequest) sre.getServletRequest();
+						handleAfter(request);
+					} finally {
+						lock.unlock();
+					}
+				}
+				
+				@Override
+				public void requestInitialized(ServletRequestEvent sre) {
+					// Nothing to do on initialization
+				}
+			});
 			// fix issue: the jetty temp. directory is always the same according the configuration of emulator
 			// specify different temp. directory to solve this issue.
 			File tmpFile = File.createTempFile("jetty.", ".tmp");
@@ -119,7 +141,7 @@ public class JettyEmulator implements Emulator {
 				tmpDir = null;
 			
 			// observe request and get related ref.
-			HandlerCollection handlers = new HandlerCollection();
+			Handler.Sequence handlers = new Handler.Sequence();
 			handlers.addHandler(contextHandler);
 			server.setHandler(handlers);
 
@@ -141,16 +163,16 @@ public class JettyEmulator implements Emulator {
 
 			// fetch the real port number
 			port = Stream.of(server.getConnectors())
-					.filter(NetworkConnector.class::isInstance).map(NetworkConnector.class::cast)
+					.filter(ServerConnector.class::isInstance).map(ServerConnector.class::cast)
 					.map(connector -> connector.getLocalPort())
 					.filter(port -> port > 0)
 					.findFirst()
-					.orElseThrow(() -> new EmulatorException("No NetworkConnector/Port detected during init"));
+					.orElseThrow(() -> new EmulatorException("No ServerConnector/Port detected during init"));
 			;
 			for (Connector c : server.getConnectors()) {
-				if (c instanceof NetworkConnector) {
-					if (((NetworkConnector)c).getLocalPort() > 0) {
-						port = ((NetworkConnector)c).getLocalPort();
+				if (c instanceof ServerConnector) {
+					if (((ServerConnector)c).getLocalPort() > 0) {
+						port = ((ServerConnector)c).getLocalPort();
 						break;
 					}
 				}
@@ -176,7 +198,7 @@ public class JettyEmulator implements Emulator {
 		}
 		
 		// clean resources
-		if (tmpDir.getName().startsWith("jetty.")) { // fuse 1
+		if (tmpDir != null && tmpDir.getName().startsWith("jetty.")) { // fuse 1
 			List<File> resources = depthFirstSearch(tmpDir);
 			if (resources != null && resources.size() < 10) { // fuse 2
 				String tmpPath = tmpDir.getAbsolutePath();
@@ -319,6 +341,105 @@ public class JettyEmulator implements Emulator {
 		while (names.hasMoreElements()) {
 			String name = names.nextElement();
 			requestAttributes.put(name, request.getAttribute(name));
+		}
+	}
+	
+	/**
+	 * Custom Resource implementation that combines multiple resources.
+	 * Tries each resource in order until one is found.
+	 */
+	private static class CombinedResourceImpl extends Resource {
+		private final List<Resource> resources;
+		
+		public CombinedResourceImpl(List<Resource> resources) {
+			this.resources = new ArrayList<>(resources);
+		}
+		
+		@Override
+		public String getFileName() {
+			return resources.isEmpty() ? null : resources.get(0).getFileName();
+		}
+		
+		@Override
+		public String getName() {
+			return resources.isEmpty() ? null : resources.get(0).getName();
+		}
+		
+		@Override
+		public boolean isReadable() {
+			return resources.stream().anyMatch(Resource::isReadable);
+		}
+		
+		@Override
+		public boolean exists() {
+			return resources.stream().anyMatch(Resource::exists);
+		}
+		
+		@Override
+		public boolean isDirectory() {
+			return resources.stream().anyMatch(Resource::isDirectory);
+		}
+		
+		@Override
+		public Instant lastModified() {
+			return resources.stream()
+					.map(Resource::lastModified)
+					.max(Instant::compareTo)
+					.orElse(Instant.EPOCH);
+		}
+		
+		@Override
+		public long length() {
+			return resources.stream()
+					.mapToLong(Resource::length)
+					.max()
+					.orElse(-1);
+		}
+		
+		@Override
+		public URI getURI() {
+			return resources.isEmpty() ? null : resources.get(0).getURI();
+		}
+		
+		@Override
+		public java.nio.file.Path getPath() {
+			return resources.isEmpty() ? null : resources.get(0).getPath();
+		}
+		
+		@Override
+		public List<Resource> list() {
+			List<Resource> result = new ArrayList<>();
+			for (Resource r : resources) {
+				if (r.exists() && r.isDirectory()) {
+					List<Resource> listed = r.list();
+					if (listed != null) {
+						result.addAll(listed);
+					}
+				}
+			}
+			return result;
+		}
+		
+		@Override
+		public Resource resolve(String subUriPath) {
+			for (Resource r : resources) {
+				Resource resolved = r.resolve(subUriPath);
+				if (resolved != null && resolved.exists()) {
+					return resolved;
+				}
+			}
+			return null;
+		}
+		
+		@Override
+		public boolean isContainedIn(Resource r) {
+			return resources.stream().anyMatch(res -> {
+				try {
+					return res.isContainedIn(r);
+				} catch (Exception e) {
+					return false;
+				}
+			});
 		}
 	}
 }

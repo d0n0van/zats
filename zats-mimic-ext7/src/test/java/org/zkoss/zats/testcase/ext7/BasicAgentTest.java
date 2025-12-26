@@ -17,7 +17,7 @@ import static org.junit.Assert.fail;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.util.List;
-import org.eclipse.jetty.util.TypeUtil;
+import java.util.HexFormat;
 import org.junit.After;
 import org.junit.AfterClass;
 import org.junit.Assert;
@@ -160,7 +160,7 @@ public class BasicAgentTest {
 		textFile.deleteOnExit();
 		String text = "Hello! World!\r\nHello! ZK!\r\n";
 		byte[] textRaw = text.getBytes("ISO-8859-1");
-		String textBinary = TypeUtil.toHexString(textRaw).toUpperCase();
+		String textBinary = HexFormat.of().formatHex(textRaw).toUpperCase();
 		FileOutputStream fos = new FileOutputStream(textFile);
 		fos.write(textRaw);
 		fos.close();
@@ -172,7 +172,7 @@ public class BasicAgentTest {
 				65, 84, 40, 83, 99, 124, 43, -93, -62, -128, 4, 76, -89, 106, 32, 115, -103, -112, 57, -104, 108, -102,
 				74, 51, 42, 109, -12, 65, -74, 82, 118, 122, -61, 96, 113, 26, 0, -35, -38, 4, -123, -73, -75, -2, 83,
 				0, 0, 0, 0, 73, 69, 78, 68, -82, 66, 96, -126 };
-		String imageBinary = TypeUtil.toHexString(imageRaw).toUpperCase();
+		String imageBinary = HexFormat.of().formatHex(imageRaw).toUpperCase();
 		fos = new FileOutputStream(imageFile);
 		fos.write(imageRaw);
 		fos.close();

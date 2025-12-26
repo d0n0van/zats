@@ -1,4 +1,3 @@
-<?init class="org.zkoss.zkplus.databind.AnnotateDataBinderInit" ?>
 <zk>
 	<zscript>
 		<![CDATA[
@@ -44,11 +43,6 @@
 			<listhead>
 				<listheader label="listheader" />
 			</listhead>
-			<listitem self="@{each='data' }">
-				<listcell>
-					<label value="@{data }" />
-				</listcell>
-			</listitem>
 		</listbox>
 		<separator />
 		<grid id="grid" model="${listmodel }" width="600px" height="200px">

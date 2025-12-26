@@ -19,13 +19,17 @@ import java.net.URI;
 import java.net.URISyntaxException;
 import java.net.URL;
 import java.nio.channels.ReadableByteChannel;
+import java.nio.file.Paths;
+import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.logging.Logger;
 
 import org.eclipse.jetty.util.URIUtil;
 import org.eclipse.jetty.util.resource.PathResource;
 import org.eclipse.jetty.util.resource.Resource;
+import org.eclipse.jetty.util.resource.ResourceFactory;
 import org.zkoss.zats.ZatsException;
 
 /**
@@ -78,7 +82,7 @@ public class EmulatorBuilder {
 	
 	private Resource toRecource(String pathOrUrl){
 		try {
-			return Resource.newResource(pathOrUrl);
+			return ResourceFactory.root().newResource(pathOrUrl);
 		} catch (Exception x) {
 			throw new EmulatorException(x.getMessage(),x);
 		}
@@ -86,7 +90,7 @@ public class EmulatorBuilder {
 	
 	private Resource toRecource(URL url){
 		try {
-			return Resource.newResource(url);
+			return ResourceFactory.root().newResource(url);
 		} catch (Exception x) {
 			throw new EmulatorException(x.getMessage(),x);
 		}
@@ -142,38 +146,52 @@ public class EmulatorBuilder {
 		}
 		
 		@Override
-		public boolean isContainedIn(Resource r) throws MalformedURLException {
-			URL wurl = webInf.getURI().toURL();
-			URL rurl = r.getURI().toURL();
-			if(wurl==null||rurl==null) return false;
-			String wp = wurl.toExternalForm();
-			String rp = rurl.toExternalForm();
-			return rp.startsWith(wp);
+		public String getFileName() {
+			return "WEB-INF";
+		}
+		
+		@Override
+		public boolean isReadable() {
+			return true;
+		}
+		
+		@Override
+		public boolean isContainedIn(Resource r) {
+			try {
+				URL wurl = webInf.getURI().toURL();
+				URL rurl = r.getURI().toURL();
+				if(wurl==null||rurl==null) return false;
+				String wp = wurl.toExternalForm();
+				String rp = rurl.toExternalForm();
+				return rp.startsWith(wp);
+			} catch (MalformedURLException e) {
+				return false;
+			}
 		}
 
-		@Override
 		public void close() {
 		}
 
-		@Override
 		public boolean exists() {
 			return true;
 		}
 
-		@Override
 		public boolean isDirectory() {
 			return true;
 		}
 
 		@Override
-		public long lastModified() {
-			return -1;
+		public Instant lastModified() {
+			return Instant.EPOCH;
 		}
 
 		@Override
 		public long length() {
 			return -1;
 		}
+		
+		// Note: Some methods like getFile(), getName(), getInputStream(), etc. 
+		// may have been removed or changed in Jetty 12 Resource interface
 
 		@Override
 		public URI getURI() {
@@ -194,61 +212,48 @@ public class EmulatorBuilder {
 		}
 
 		@Override
-		public File getFile() throws IOException {
-			URL url = getURI().toURL();
-			File f = url==null?null:new File(url.getFile());
-			return f;
-		}
-
-		@Override
 		public String getName() {
+			return "WEB-INF";
+		}
+		
+		@Override
+		public java.nio.file.Path getPath() {
 			try {
-				File f = getFile();
-				if(f!=null) return f.getName();
-			} catch (IOException e) {
+				URI uri = getURI();
+				if (uri != null) {
+					return java.nio.file.Paths.get(uri);
+				}
+			} catch (Exception e) {
 				logger.warning(e.getMessage());
 			}
-			return "Unknow";
-		}
-
-		@Override
-		public InputStream getInputStream() throws IOException {
-			throw new IOException("cannot open input stream in virtual folder");
-		}
-
-		@Override
-		public ReadableByteChannel getReadableByteChannel() throws IOException {
 			return null;
 		}
+		
+		// Note: Some methods like getFile(), getInputStream(), getReadableByteChannel(), 
+		// delete(), renameTo() may have been removed or changed in Jetty 12 Resource interface
 
 		@Override
-		public boolean delete() throws SecurityException {
-			return false;
+		public List<Resource> list() {
+			return Collections.singletonList(webInf);
 		}
 
 		@Override
-		public boolean renameTo(Resource dest) throws SecurityException {
-			return false;
-		}
-
-		@Override
-		public String[] list() {
-			return new String[]{"WEB-INF"};
-		}
-
-		@Override
-		public Resource addPath(String path) throws IOException, MalformedURLException {
-			if (path==null)
+		public Resource resolve(String subUriPath) {
+			if (subUriPath==null)
 	            return null;
-	        String p = URIUtil.canonicalPath(path);
+	        String p = URIUtil.canonicalPath(subUriPath);
 	        p = p.startsWith("/")?p.substring(1):p;
 			
 			if(p.startsWith("WEB-INF/")){
 				p = p.substring("WEB-INF".length());
-				return webInf.addPath(p);
+				return webInf.resolve(p);
 			}
 			
-			return toNonExist(path);//the bad resource
+			return toNonExist(subUriPath);//the bad resource
+		}
+		
+		public Resource addPath(String path) throws IOException, MalformedURLException {
+			return resolve(path);
 		}
 		
 		
@@ -256,7 +261,8 @@ public class EmulatorBuilder {
 		Resource toNonExist(String path){
 			String tmpDir = System.getProperty("java.io.tmpdir", ".");
 			try {
-				return new PathResource(new File(tmpDir,"zats/non_exist/"+path).toURL());
+				File file = new File(tmpDir,"zats/non_exist/"+path);
+				return ResourceFactory.root().newResource(file.toURI());
 			} catch (Exception x) {
 				logger.warning(x.getMessage());
 				throw new EmulatorException(x.getMessage(),x);
